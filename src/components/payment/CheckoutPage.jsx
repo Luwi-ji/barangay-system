@@ -14,10 +14,10 @@ export default function CheckoutPage() {
   useEffect(() => {
     const verifyPayment = async () => {
       try {
-        const clientSecret = searchParams.get('clientSecret')
+        const checkoutSessionId = searchParams.get('session_id')
         const reqId = searchParams.get('requestId')
         
-        if (!clientSecret || !reqId) {
+        if (!checkoutSessionId || !reqId) {
           setError('Invalid payment parameters')
           setPaymentStatus('failed')
           return
@@ -25,35 +25,32 @@ export default function CheckoutPage() {
 
         setRequestId(reqId)
 
-        // Extract payment intent ID from client secret
-        const paymentIntentId = clientSecret.split('_secret_')[0]
-
         // Get the current auth session
         const { data: { session } } = await supabase.auth.getSession()
+        if (!session?.access_token) {
+          setError('Please sign in with the account that created this request.')
+          setPaymentStatus('failed')
+          return
+        }
 
         // Call backend to verify the payment
         const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
         const headers = {
           'Content-Type': 'application/json',
-        }
-        
-        // Add auth token if available
-        if (session?.access_token) {
-          headers['Authorization'] = `Bearer ${session.access_token}`
+          'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
+          'Authorization': `Bearer ${session.access_token}`,
         }
 
         const response = await fetch(`${supabaseUrl}/functions/v1/verify-payment`, {
           method: 'POST',
           headers: headers,
           body: JSON.stringify({
-            clientSecret: clientSecret,
+            checkoutSessionId,
             requestId: reqId
           })
         })
 
         const data = await response.json()
-
-        console.log('Payment verification response:', data, 'Status:', response.status)
 
         if (!response.ok) {
           console.error('Payment verification failed:', data)

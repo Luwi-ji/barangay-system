@@ -4,8 +4,8 @@ The payment system uses Supabase Edge Functions to handle payment creation and v
 
 ## Functions Created
 
-1. **create-payment-intent** - Creates a payment intent in the database
-2. **verify-payment** - Verifies payment and updates request status
+1. **create-payment-intent** - Authenticates the resident, calculates the amount from the request, and creates a Stripe Checkout Session
+2. **verify-payment** - Authenticates the resident and verifies the completed Checkout Session with Stripe before updating records
 
 ## Deploying Edge Functions
 
@@ -27,7 +27,7 @@ The payment system uses Supabase Edge Functions to handle payment creation and v
 
 3. **Link your project**
    ```bash
-   supabase link --project-ref iikwlhjgzydxpprnipgm
+   supabase link --project-ref your-project-ref
    ```
 
 4. **Deploy the Edge Functions**
@@ -47,32 +47,25 @@ Once deployed, the payment flow will:
 1. User fills form → clicks "Submit Request"
 2. Request created in database → Payment modal appears
 3. User clicks "Pay" → Frontend calls `/functions/v1/create-payment-intent`
-4. Backend creates payment record and returns clientSecret
-5. Frontend redirects to `/checkout` page
-6. Checkout page calls `/functions/v1/verify-payment`
-7. Backend marks payment as completed
-8. User sees success message and redirects to dashboard
+4. Backend verifies ownership and creates a Stripe Checkout Session using the server-side document price
+5. Frontend redirects to Stripe-hosted checkout
+6. On success, the checkout page calls `/functions/v1/verify-payment`
+7. Backend retrieves the session from Stripe and checks its owner, request, amount, and paid status
+8. Only a verified payment is recorded as completed
 
 ## Environment Variables
 
 The Edge Functions use these Supabase environment variables:
 - `SUPABASE_URL` - Your Supabase project URL
-- `SUPABASE_ANON_KEY` - Your Supabase anon key (for frontend)
 - `SUPABASE_SERVICE_ROLE_KEY` - Your Supabase service role key (for backend)
 
 These are automatically available in Edge Functions.
 
-## Future: Stripe Integration
+Add the Stripe secret and the public application URL as Supabase secrets:
 
-To enable real Stripe payments:
-1. Add your Stripe API keys as Supabase secrets:
-   ```bash
-   supabase secrets set STRIPE_SECRET_KEY your_stripe_secret_key
-   supabase secrets set STRIPE_PUBLISHABLE_KEY your_stripe_publishable_key
-   ```
+```bash
+supabase secrets set STRIPE_SECRET_KEY=sk_live_...
+supabase secrets set APP_URL=https://your-app.example
+```
 
-2. Update the Edge Functions to call Stripe API:
-   - In `create-payment-intent/index.ts`: Call `stripe.paymentIntents.create()`
-   - In `verify-payment/index.ts`: Call `stripe.paymentIntents.retrieve()`
-
-3. Handle Stripe webhooks for payment confirmation
+Use your Stripe test secret (`sk_test_...`) for development. Never put the Stripe secret in frontend environment variables or commit it to the repository. Payment endpoints return an error until both secrets are configured.

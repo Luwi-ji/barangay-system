@@ -77,7 +77,7 @@ CREATE TABLE public.requests (
   purpose TEXT,
   notes TEXT,
   priority VARCHAR(50) DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
-  payment_status VARCHAR(50) DEFAULT 'unpaid' CHECK (payment_status IN ('unpaid', 'paid', 'refunded', 'failed')),
+  payment_status VARCHAR(50) DEFAULT 'unpaid' CHECK (payment_status IN ('unpaid', 'pending', 'processing', 'paid', 'completed', 'refunded', 'failed')),
   amount_paid DECIMAL(10, 2) DEFAULT 0,
   pickup_date DATE,
   estimated_completion_date DATE,
@@ -140,7 +140,8 @@ CREATE TABLE public.payments (
   amount_php DECIMAL(10, 2) NOT NULL CHECK (amount_php >= 0),
   currency VARCHAR(3) DEFAULT 'PHP',
   payment_method VARCHAR(50),
-  status VARCHAR(50) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'completed', 'failed', 'cancelled', 'refunded')),
+  payment_status VARCHAR(50) NOT NULL DEFAULT 'pending' CHECK (payment_status IN ('pending', 'processing', 'completed', 'failed', 'cancelled', 'refunded')),
+  payment_date TIMESTAMP WITH TIME ZONE,
   description TEXT,
   receipt_url TEXT,
   receipt_email VARCHAR(255),
@@ -153,8 +154,9 @@ CREATE TABLE public.payments (
 -- Indexes for payments
 CREATE INDEX idx_payments_request_id ON public.payments(request_id);
 CREATE INDEX idx_payments_user_id ON public.payments(user_id);
-CREATE INDEX idx_payments_status ON public.payments(status);
+CREATE INDEX idx_payments_status ON public.payments(payment_status);
 CREATE INDEX idx_payments_stripe_payment_intent_id ON public.payments(stripe_payment_intent_id);
+CREATE UNIQUE INDEX idx_payments_stripe_payment_intent_id_unique ON public.payments(stripe_payment_intent_id);
 CREATE INDEX idx_payments_payment_reference ON public.payments(payment_reference);
 
 -- Step 7: Create Payment History Table
@@ -288,15 +290,92 @@ ALTER TABLE public.settings ENABLE ROW LEVEL SECURITY;
 -- Profiles Policies
 -- NOTE: We cannot query auth.users directly from RLS (permission denied).
 -- Instead we use auth.jwt() claims. The JWT contains 'email_verified' or
--- 'email_confirmed_at' which we can check. For simplicity allow authenticated
--- users to read profiles (their own or others for lookup). Confirmation is
--- enforced at insert/update and in app logic.
+-- 'email_confirmed_at' which we can check. Residents can read their own
+-- profiles; staff can read profiles needed for casework.
+
+CREATE OR REPLACE FUNCTION public.is_staff()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role IN ('admin', 'captain', 'encoder')
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_profile_manager()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role IN ('admin', 'captain')
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role = 'admin'
+  );
+$$;
+
+GRANT EXECUTE ON FUNCTION public.is_staff() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_profile_manager() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.protect_request_updates()
+RETURNS TRIGGER AS $$
+DECLARE
+  caller_is_staff BOOLEAN;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    SELECT EXISTS (
+      SELECT 1 FROM public.profiles
+      WHERE id = auth.uid() AND role IN ('admin', 'captain', 'encoder')
+    ) INTO caller_is_staff;
+
+    IF NOT caller_is_staff AND OLD.user_id = auth.uid() THEN
+      IF (to_jsonb(OLD) - ARRAY['id_image_url', 'id_image_back_url', 'updated_at', 'status'])
+        IS DISTINCT FROM
+        (to_jsonb(NEW) - ARRAY['id_image_url', 'id_image_back_url', 'updated_at', 'status']) THEN
+        RAISE EXCEPTION 'Residents may only update their ID images or cancel their request';
+      END IF;
+
+      IF NEW.status IS DISTINCT FROM OLD.status AND
+        NOT (OLD.status IN ('pending', 'processing') AND NEW.status = 'cancelled') THEN
+        RAISE EXCEPTION 'Residents may only cancel pending or processing requests';
+      END IF;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = public, pg_temp;
+
+DROP TRIGGER IF EXISTS protect_request_updates ON public.requests;
+CREATE TRIGGER protect_request_updates
+BEFORE UPDATE ON public.requests
+FOR EACH ROW
+EXECUTE FUNCTION public.protect_request_updates();
 
 DROP POLICY IF EXISTS "profiles_select" ON public.profiles;
 CREATE POLICY "profiles_select"
 ON public.profiles FOR SELECT
 TO authenticated
-USING (true);
+USING (id = auth.uid() OR public.is_staff());
 
 -- Allow authenticated users to insert their own profile
 -- Confirmation check is handled by the trigger and app logic
@@ -304,31 +383,21 @@ DROP POLICY IF EXISTS "profiles_insert_confirmed" ON public.profiles;
 CREATE POLICY "profiles_insert_confirmed"
 ON public.profiles FOR INSERT
 TO authenticated
-WITH CHECK (auth.uid() = id);
+WITH CHECK (auth.uid() = id AND role = 'resident');
 
 DROP POLICY IF EXISTS "profiles_update_own" ON public.profiles;
 CREATE POLICY "profiles_update_own"
 ON public.profiles FOR UPDATE
 TO authenticated
 USING (auth.uid() = id)
-WITH CHECK (auth.uid() = id);
+WITH CHECK (auth.uid() = id AND role = 'resident');
 
 DROP POLICY IF EXISTS "profiles_update_admin" ON public.profiles;
 CREATE POLICY "profiles_update_admin"
 ON public.profiles FOR UPDATE
 TO authenticated
-USING (
-  EXISTS (
-    SELECT 1 FROM public.profiles
-    WHERE id = auth.uid() AND role IN ('admin', 'captain')
-  )
-)
-WITH CHECK (
-  EXISTS (
-    SELECT 1 FROM public.profiles
-    WHERE id = auth.uid() AND role IN ('admin', 'captain')
-  )
-);
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
 
 -- Document Types Policies
 DROP POLICY IF EXISTS "document_types_select" ON public.document_types;
@@ -445,27 +514,9 @@ USING (
 );
 
 DROP POLICY IF EXISTS "payments_insert" ON public.payments;
-CREATE POLICY "payments_insert"
-ON public.payments FOR INSERT
-TO authenticated
-WITH CHECK (user_id = auth.uid());
+DROP POLICY IF EXISTS "payments_insert_own" ON public.payments;
 
 DROP POLICY IF EXISTS "payments_update" ON public.payments;
-CREATE POLICY "payments_update"
-ON public.payments FOR UPDATE
-TO authenticated
-USING (
-  EXISTS (
-    SELECT 1 FROM public.profiles
-    WHERE id = auth.uid() AND role IN ('admin', 'captain')
-  )
-)
-WITH CHECK (
-  EXISTS (
-    SELECT 1 FROM public.profiles
-    WHERE id = auth.uid() AND role IN ('admin', 'captain')
-  )
-);
 
 -- Payment History Policies
 DROP POLICY IF EXISTS "payment_history_select" ON public.payment_history;
@@ -508,9 +559,6 @@ TO authenticated
 USING (user_id = auth.uid());
 
 DROP POLICY IF EXISTS "notifications_insert" ON public.notifications;
-CREATE POLICY "notifications_insert"
-ON public.notifications FOR INSERT
-WITH CHECK (true);
 
 DROP POLICY IF EXISTS "notifications_update" ON public.notifications;
 CREATE POLICY "notifications_update"
@@ -591,7 +639,7 @@ BEGIN
       NEW.id,
       COALESCE(NEW.email, ''),
       COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.email, 'User'),
-      COALESCE(NEW.raw_user_meta_data->>'role', 'resident'),
+      'resident',
       'active',
       NOW(),
       NOW()
@@ -640,7 +688,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
 
 -- Function to update payment status
 CREATE OR REPLACE FUNCTION public.update_payment_status(
@@ -654,12 +702,12 @@ DECLARE
   v_request_id UUID;
 BEGIN
   -- Get current status
-  SELECT status, request_id INTO v_old_status, v_request_id
+  SELECT payment_status, request_id INTO v_old_status, v_request_id
   FROM payments WHERE id = p_payment_id;
 
   -- Update payment status
   UPDATE payments
-  SET status = p_new_status, updated_at = NOW()
+  SET payment_status = p_new_status, updated_at = NOW()
   WHERE id = p_payment_id;
 
   -- Create history record
@@ -678,7 +726,10 @@ BEGIN
     WHERE id = v_request_id;
   END IF;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+REVOKE ALL ON FUNCTION public.update_payment_status(UUID, VARCHAR, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.update_payment_status(UUID, VARCHAR, TEXT) TO service_role;
 
 -- Step 15: Create Triggers
 -- ============================================================================

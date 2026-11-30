@@ -131,13 +131,15 @@ CREATE TABLE IF NOT EXISTS public.payments (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   request_id UUID NOT NULL REFERENCES public.requests(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-  amount DECIMAL(10, 2) NOT NULL,
+  amount_php DECIMAL(10, 2) NOT NULL CHECK (amount_php >= 0),
+  currency VARCHAR(3) NOT NULL DEFAULT 'PHP',
   payment_method VARCHAR(50) NOT NULL 
     CHECK (payment_method IN ('card', 'bank_transfer', 'cash', 'gcash', 'paypal')),
   stripe_payment_intent_id VARCHAR(255),
+  payment_date TIMESTAMP WITH TIME ZONE,
   transaction_id VARCHAR(255) UNIQUE,
-  status VARCHAR(50) NOT NULL DEFAULT 'pending' 
-    CHECK (status IN ('pending', 'processing', 'succeeded', 'failed', 'cancelled')),
+  payment_status VARCHAR(50) NOT NULL DEFAULT 'pending'
+    CHECK (payment_status IN ('pending', 'processing', 'completed', 'succeeded', 'failed', 'cancelled', 'refunded')),
   description TEXT,
   metadata JSONB DEFAULT '{}',
   created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()),
@@ -148,9 +150,10 @@ CREATE TABLE IF NOT EXISTS public.payments (
 -- Indexes for payments
 CREATE INDEX IF NOT EXISTS idx_payments_request_id ON public.payments(request_id);
 CREATE INDEX IF NOT EXISTS idx_payments_user_id ON public.payments(user_id);
-CREATE INDEX IF NOT EXISTS idx_payments_status ON public.payments(status);
+CREATE INDEX IF NOT EXISTS idx_payments_status ON public.payments(payment_status);
 CREATE INDEX IF NOT EXISTS idx_payments_created_at ON public.payments(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_payments_stripe_payment_intent_id ON public.payments(stripe_payment_intent_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_stripe_payment_intent_id_unique ON public.payments(stripe_payment_intent_id);
 
 -- Step 7: Create Resident Documents Table (Additional & Signed Documents)
 -- ============================================================================
@@ -251,26 +254,112 @@ ON CONFLICT (key) DO NOTHING;
 
 -- Step 12: Create RLS Policies for Profiles
 -- ============================================================================
+CREATE OR REPLACE FUNCTION public.is_staff()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role IN ('admin', 'captain', 'encoder')
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_profile_manager()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role IN ('admin', 'captain')
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role = 'admin'
+  );
+$$;
+
+GRANT EXECUTE ON FUNCTION public.is_staff() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_profile_manager() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.protect_request_updates()
+RETURNS TRIGGER AS $$
+DECLARE
+  caller_is_staff BOOLEAN;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    SELECT EXISTS (
+      SELECT 1 FROM public.profiles
+      WHERE id = auth.uid() AND role IN ('admin', 'captain', 'encoder')
+    ) INTO caller_is_staff;
+
+    IF NOT caller_is_staff AND OLD.user_id = auth.uid() THEN
+      IF (to_jsonb(OLD) - ARRAY['id_image_url', 'id_image_back_url', 'updated_at', 'status'])
+        IS DISTINCT FROM
+        (to_jsonb(NEW) - ARRAY['id_image_url', 'id_image_back_url', 'updated_at', 'status']) THEN
+        RAISE EXCEPTION 'Residents may only update their ID images or cancel their request';
+      END IF;
+
+      IF NEW.status IS DISTINCT FROM OLD.status AND
+        NOT (OLD.status IN ('pending', 'processing') AND NEW.status = 'cancelled') THEN
+        RAISE EXCEPTION 'Residents may only cancel pending or processing requests';
+      END IF;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = public, pg_temp;
+
+DROP TRIGGER IF EXISTS protect_request_updates ON public.requests;
+CREATE TRIGGER protect_request_updates
+BEFORE UPDATE ON public.requests
+FOR EACH ROW
+EXECUTE FUNCTION public.protect_request_updates();
+
 DROP POLICY IF EXISTS "profiles_select_public" ON public.profiles;
 DROP POLICY IF EXISTS "profiles_select_own" ON public.profiles;
+DROP POLICY IF EXISTS "profiles_select_permitted" ON public.profiles;
+DROP POLICY IF EXISTS "profiles_select" ON public.profiles;
+DROP POLICY IF EXISTS "profiles_select_anon" ON public.profiles;
+DROP POLICY IF EXISTS "Users can view all profiles" ON public.profiles;
+DROP POLICY IF EXISTS "Users can view permitted profiles" ON public.profiles;
 DROP POLICY IF EXISTS "profiles_update_own" ON public.profiles;
 DROP POLICY IF EXISTS "profiles_update_admin" ON public.profiles;
+DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
+DROP POLICY IF EXISTS "Admins can update any profile" ON public.profiles;
 
-CREATE POLICY "profiles_select_public"
+CREATE POLICY "profiles_select_permitted"
 ON public.profiles FOR SELECT
-USING (true);
+TO authenticated
+USING (auth.uid() = id OR public.is_staff());
 
 CREATE POLICY "profiles_update_own"
 ON public.profiles FOR UPDATE
 TO authenticated
 USING (auth.uid() = id)
-WITH CHECK (auth.uid() = id);
+WITH CHECK (auth.uid() = id AND role = 'resident');
 
 CREATE POLICY "profiles_update_admin"
 ON public.profiles FOR UPDATE
 TO authenticated
-USING (auth.uid() IN (SELECT id FROM public.profiles WHERE role IN ('admin', 'captain')))
-WITH CHECK (auth.uid() IN (SELECT id FROM public.profiles WHERE role IN ('admin', 'captain')));
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
 
 -- Step 13: Create RLS Policies for Document Types
 -- ============================================================================
@@ -354,6 +443,7 @@ WITH CHECK (auth.uid() IN (SELECT id FROM public.profiles WHERE role IN ('admin'
 DROP POLICY IF EXISTS "payments_select_own" ON public.payments;
 DROP POLICY IF EXISTS "payments_select_staff" ON public.payments;
 DROP POLICY IF EXISTS "payments_insert_own" ON public.payments;
+DROP POLICY IF EXISTS "payments_insert" ON public.payments;
 
 CREATE POLICY "payments_select_own"
 ON public.payments FOR SELECT
@@ -364,11 +454,6 @@ CREATE POLICY "payments_select_staff"
 ON public.payments FOR SELECT
 TO authenticated
 USING (auth.uid() IN (SELECT id FROM public.profiles WHERE role IN ('admin', 'captain')));
-
-CREATE POLICY "payments_insert_own"
-ON public.payments FOR INSERT
-TO authenticated
-WITH CHECK (user_id = auth.uid());
 
 -- Step 17: Create RLS Policies for Resident Documents
 -- ============================================================================
@@ -408,10 +493,6 @@ CREATE POLICY "notifications_select_own"
 ON public.notifications FOR SELECT
 TO authenticated
 USING (user_id = auth.uid());
-
-CREATE POLICY "notifications_insert_system"
-ON public.notifications FOR INSERT
-WITH CHECK (true);
 
 CREATE POLICY "notifications_update_own"
 ON public.notifications FOR UPDATE

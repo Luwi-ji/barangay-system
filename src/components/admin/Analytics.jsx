@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import Navbar from '../shared/Navbar'
@@ -27,11 +27,7 @@ export default function Analytics({ user, profile }) {
   const [monthlyTrend, setMonthlyTrend] = useState([])
   const [filteredRequests, setFilteredRequests] = useState([])
 
-  useEffect(() => {
-    fetchAnalytics()
-  }, [timePeriod])
-
-  const fetchAnalytics = async () => {
+  const fetchAnalytics = useCallback(async () => {
     try {
       // Fetch all requests
       const { data: requests } = await supabase
@@ -150,13 +146,16 @@ export default function Analytics({ user, profile }) {
         return date.getMonth() === currentDate.getMonth() && date.getFullYear() === currentDate.getFullYear()
       })
       setCancellationTrend(thisMonthCancelled.length)
-      }
     } catch (error) {
       console.error('Error fetching analytics:', error)
     } finally {
       setLoading(false)
     }
-  }
+  }, [timePeriod])
+
+  useEffect(() => {
+    fetchAnalytics()
+  }, [fetchAnalytics])
 
   const exportReport = () => {
     alert('Export functionality coming soon!')

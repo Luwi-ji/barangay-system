@@ -19,7 +19,7 @@ The most reliable solution is to create a **database trigger** that automaticall
 
 1. Go to **Supabase Dashboard** → **SQL Editor**
 2. Click **+ New Query**
-3. Copy the entire content from `CREATE_PROFILE_TRIGGER.sql`
+3. Copy the entire content from [`CREATE_PROFILE_TRIGGER.sql`](../supabase/sql/CREATE_PROFILE_TRIGGER.sql)
 4. Click **Run**
 
 This creates an automatic trigger that will:
@@ -106,13 +106,14 @@ DELETE FROM public.profiles WHERE email = 'testuser@example.com';
 
 Then try registering again with the trigger in place.
 
-### Option 2: Check if RLS is completely off
+### Option 2: Check that RLS is enabled
+
 ```sql
 SELECT tablename, rowsecurity FROM pg_tables WHERE tablename = 'profiles';
--- Should show: rowsecurity = false
+-- Should show: rowsecurity = true
 ```
 
-If it shows `true`, run DISABLE_PROFILES_RLS.sql again.
+If it shows `false`, enable RLS and apply the policies in [`FIX_PROFILES_RLS.sql`](../supabase/sql/FIX_PROFILES_RLS.sql).
 
 ### Option 3: Check profiles table structure
 ```sql

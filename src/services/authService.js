@@ -1,37 +1,6 @@
 import { supabase } from '../lib/supabase'
 
 /**
- * Check if an email already exists in the system (auth.users or profiles)
- * Uses RPC function that has elevated privileges to check auth.users
- */
-export const checkEmailExists = async (email) => {
-  try {
-    const normalizedEmail = (email || '').toLowerCase().trim()
-    
-    // Try RPC function first (checks both auth.users and profiles)
-    const { data: exists, error: rpcError } = await supabase
-      .rpc('check_email_exists', { p_email: normalizedEmail })
-    
-    if (rpcError) {
-      console.warn('RPC check_email_exists not available:', rpcError.message)
-      // Fallback: check profiles table only
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('email', normalizedEmail)
-        .maybeSingle()
-      
-      return !!profile
-    }
-    
-    return exists === true
-  } catch (e) {
-    console.warn('Error in checkEmailExists:', e)
-    return false
-  }
-}
-
-/**
  * Sign in with Google OAuth
  */
 export const signInWithGoogle = async () => {
@@ -214,36 +183,6 @@ export const signUpResident = async (email, password, fullName, address, mobile,
     // Normalize email
     const normalizedEmail = (email || '').toLowerCase().trim()
 
-    // Check if email already exists using RPC function (checks both auth.users and profiles)
-    try {
-      const { data: emailExists, error: rpcError } = await supabase
-        .rpc('check_email_exists', { p_email: normalizedEmail })
-
-      if (rpcError) {
-        console.warn('RPC check_email_exists error:', rpcError)
-        // Fallback to profiles check if RPC fails
-        const { data: existingByEmail } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('email', normalizedEmail)
-          .maybeSingle()
-
-        if (existingByEmail) {
-          return {
-            success: false,
-            error: 'This email is already registered. Please sign in or reset your password.'
-          }
-        }
-      } else if (emailExists === true) {
-        return {
-          success: false,
-          error: 'This email is already registered. Please sign in or reset your password.'
-        }
-      }
-    } catch (e) {
-      console.warn('Error checking existing email:', e)
-    }
-
     // Step 1: Create auth user
     const REDIRECT_BASE = import.meta.env.VITE_SITE_URL || window.location.origin
     const { data: authData, error: authError } = await supabase.auth.signUp({
@@ -263,7 +202,7 @@ export const signUpResident = async (email, password, fullName, address, mobile,
     if (authError) {
       const msg = (authError.message || '').toLowerCase()
       if (msg.includes('already registered') || msg.includes('user already exists') || authError.status === 400) {
-        return { success: false, error: 'Email is already registered. Try signing in or resetting your password.' }
+        return { success: false, error: 'Unable to register. If you already have an account, sign in or reset your password.' }
       }
       throw authError
     }

@@ -9,6 +9,41 @@ ADD COLUMN payment_method VARCHAR(50),
 ADD COLUMN payment_date TIMESTAMP,
 ADD COLUMN payment_receipt_url TEXT;
 
+CREATE OR REPLACE FUNCTION public.protect_request_updates()
+RETURNS TRIGGER AS $$
+DECLARE
+  caller_is_staff BOOLEAN;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    SELECT EXISTS (
+      SELECT 1 FROM public.profiles
+      WHERE id = auth.uid() AND role IN ('admin', 'captain', 'encoder')
+    ) INTO caller_is_staff;
+
+    IF NOT caller_is_staff AND OLD.user_id = auth.uid() THEN
+      IF (to_jsonb(OLD) - ARRAY['id_image_url', 'id_image_back_url', 'updated_at', 'status'])
+        IS DISTINCT FROM
+        (to_jsonb(NEW) - ARRAY['id_image_url', 'id_image_back_url', 'updated_at', 'status']) THEN
+        RAISE EXCEPTION 'Residents may only update their ID images or cancel their request';
+      END IF;
+
+      IF NEW.status IS DISTINCT FROM OLD.status AND
+        NOT (OLD.status IN ('pending', 'processing') AND NEW.status = 'cancelled') THEN
+        RAISE EXCEPTION 'Residents may only cancel pending or processing requests';
+      END IF;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = public, pg_temp;
+
+DROP TRIGGER IF EXISTS protect_request_updates ON public.requests;
+CREATE TRIGGER protect_request_updates
+BEFORE UPDATE ON public.requests
+FOR EACH ROW
+EXECUTE FUNCTION public.protect_request_updates();
+
 -- Create payments table for detailed payment records
 CREATE TABLE IF NOT EXISTS payments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -20,6 +55,7 @@ CREATE TABLE IF NOT EXISTS payments (
   currency VARCHAR(3) DEFAULT 'PHP',
   payment_method VARCHAR(50) NOT NULL, -- 'card', 'gcash', 'maya', etc.
   payment_status VARCHAR(50) NOT NULL CHECK (payment_status IN ('pending', 'processing', 'completed', 'failed', 'refunded')),
+  payment_date TIMESTAMP,
   description TEXT,
   metadata JSONB, -- Store additional data
   receipt_url TEXT,
@@ -52,13 +88,10 @@ ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE payment_history ENABLE ROW LEVEL SECURITY;
 
 -- RLS Policies for payments table
+DROP POLICY IF EXISTS "Users can insert their own payments" ON payments;
 CREATE POLICY "Users can view their own payments"
   ON payments FOR SELECT
   USING (auth.uid() = user_id);
-
-CREATE POLICY "Users can insert their own payments"
-  ON payments FOR INSERT
-  WITH CHECK (auth.uid() = user_id);
 
 CREATE POLICY "Admins can view all payments"
   ON payments FOR SELECT
@@ -131,7 +164,10 @@ BEGIN
     WHERE id = v_request_id;
   END IF;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+REVOKE ALL ON FUNCTION public.update_payment_status(UUID, VARCHAR, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.update_payment_status(UUID, VARCHAR, TEXT) TO service_role;
 
 -- Function to get payment summary for a request
 CREATE OR REPLACE FUNCTION get_request_payment_summary(p_request_id UUID)

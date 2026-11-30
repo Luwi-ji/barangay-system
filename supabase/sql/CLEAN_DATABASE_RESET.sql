@@ -5,20 +5,7 @@
 -- Run this in Supabase SQL Editor to reset your database
 -- ============================================================================
 
--- Step 1: Temporarily disable RLS to allow truncation
--- ============================================================================
-ALTER TABLE public.profiles DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.document_types DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.requests DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.status_history DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.payments DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.payment_history DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.request_documents DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.notifications DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.audit_logs DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.settings DISABLE ROW LEVEL SECURITY;
-
--- Step 2: Clear all user-generated data (preserve system settings)
+-- Step 1: Clear all user-generated data while keeping RLS enabled
 -- ============================================================================
 TRUNCATE TABLE public.audit_logs CASCADE;
 TRUNCATE TABLE public.notifications CASCADE;
@@ -31,7 +18,7 @@ TRUNCATE TABLE public.requests CASCADE;
 -- Clear profiles but keep document_types and settings
 TRUNCATE TABLE public.profiles CASCADE;
 
--- Step 3: Re-enable RLS
+-- Ensure RLS remains enabled after the reset
 -- ============================================================================
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.document_types ENABLE ROW LEVEL SECURITY;

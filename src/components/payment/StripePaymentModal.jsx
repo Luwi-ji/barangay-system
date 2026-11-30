@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { AlertCircle, CheckCircle, Loader, CreditCard, X, Lock } from 'lucide-react'
 
@@ -8,14 +7,11 @@ export default function StripePaymentModal({
   onClose, 
   documentName, 
   amount,
-  requestId,
-  onPaymentSuccess 
+  requestId
 }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [paymentStatus, setPaymentStatus] = useState('idle') // idle, processing, success, failed
-  const navigate = useNavigate()
-
   const handlePayment = async () => {
     setLoading(true)
     setError('')
@@ -28,23 +24,16 @@ export default function StripePaymentModal({
         throw new Error('Not authenticated. Please log in again.')
       }
 
-      // Call backend to create payment intent
+      // Create a server-priced Stripe Checkout Session
       const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
       const response = await fetch(`${supabaseUrl}/functions/v1/create-payment-intent`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
           'Authorization': `Bearer ${session.access_token}`
         },
-        body: JSON.stringify({
-          requestId,
-          amount,
-          documentName,
-          metadata: {
-            documentName,
-            requestId,
-          }
-        })
+        body: JSON.stringify({ requestId })
       })
 
       if (!response.ok) {
@@ -54,9 +43,11 @@ export default function StripePaymentModal({
 
       const data = await response.json()
 
-      // Redirect to checkout page for payment verification
-      setPaymentStatus('success')
-      window.location.href = `/checkout?clientSecret=${data.clientSecret}&requestId=${requestId}`
+      if (!data.url || typeof data.url !== 'string') {
+        throw new Error('Checkout could not be started.')
+      }
+
+      window.location.assign(data.url)
 
     } catch (err) {
       console.error('Payment error:', err)

@@ -12,26 +12,83 @@
 -- PART 1: Fix RLS Policies
 -- ============================================================================
 
--- Fix profiles_select: allow all authenticated users to read profiles
+CREATE OR REPLACE FUNCTION public.is_staff()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role IN ('admin', 'captain', 'encoder')
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_profile_manager()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role IN ('admin', 'captain')
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role = 'admin'
+  );
+$$;
+
+GRANT EXECUTE ON FUNCTION public.is_staff() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_profile_manager() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
+
+-- Residents see their own profile; staff can access profiles needed for casework.
 DROP POLICY IF EXISTS "profiles_select" ON public.profiles;
+DROP POLICY IF EXISTS "profiles_select_public" ON public.profiles;
+DROP POLICY IF EXISTS "profiles_select_anon" ON public.profiles;
+DROP POLICY IF EXISTS "Users can view all profiles" ON public.profiles;
+DROP POLICY IF EXISTS "Users can view permitted profiles" ON public.profiles;
 CREATE POLICY "profiles_select"
 ON public.profiles FOR SELECT
 TO authenticated
-USING (true);
-
--- Also allow anon to check profiles for email existence (needed for signup check)
-DROP POLICY IF EXISTS "profiles_select_anon" ON public.profiles;
-CREATE POLICY "profiles_select_anon"
-ON public.profiles FOR SELECT
-TO anon
-USING (true);
+USING (id = auth.uid() OR public.is_staff());
 
 -- Fix profiles_insert: allow authenticated users to insert their own profile
 DROP POLICY IF EXISTS "profiles_insert_confirmed" ON public.profiles;
+DROP POLICY IF EXISTS "Authenticated users can insert own profile" ON public.profiles;
 CREATE POLICY "profiles_insert_confirmed"
 ON public.profiles FOR INSERT
 TO authenticated
-WITH CHECK (auth.uid() = id);
+WITH CHECK (auth.uid() = id AND role = 'resident');
+
+DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
+DROP POLICY IF EXISTS "profiles_update_own" ON public.profiles;
+DROP POLICY IF EXISTS "Admins can update any profile" ON public.profiles;
+DROP POLICY IF EXISTS "profiles_update_admin" ON public.profiles;
+CREATE POLICY "profiles_update_own"
+ON public.profiles FOR UPDATE
+TO authenticated
+USING (id = auth.uid())
+WITH CHECK (id = auth.uid() AND role = 'resident');
+
+CREATE POLICY "profiles_update_admin"
+ON public.profiles FOR UPDATE
+TO authenticated
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
 
 -- Fix requests_insert: allow authenticated users to insert their own requests
 DROP POLICY IF EXISTS "requests_insert" ON public.requests;
@@ -40,38 +97,8 @@ ON public.requests FOR INSERT
 TO authenticated
 WITH CHECK (user_id = auth.uid());
 
--- ============================================================================
--- PART 2: Create function to check if email already exists
--- ============================================================================
--- This function checks BOTH auth.users AND profiles tables
--- It runs with SECURITY DEFINER so it can access auth.users
-
+-- Avoid exposing whether an email belongs to an existing account.
 DROP FUNCTION IF EXISTS public.check_email_exists(TEXT);
-CREATE OR REPLACE FUNCTION public.check_email_exists(p_email TEXT)
-RETURNS BOOLEAN AS $$
-DECLARE
-  v_email TEXT;
-  v_exists BOOLEAN := FALSE;
-BEGIN
-  v_email := LOWER(TRIM(p_email));
-  
-  -- Check in auth.users
-  IF EXISTS (SELECT 1 FROM auth.users WHERE LOWER(email) = v_email) THEN
-    v_exists := TRUE;
-  END IF;
-  
-  -- Also check in profiles (in case of orphaned records)
-  IF NOT v_exists AND EXISTS (SELECT 1 FROM public.profiles WHERE LOWER(email) = v_email) THEN
-    v_exists := TRUE;
-  END IF;
-  
-  RETURN v_exists;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, auth;
-
--- Grant execute to anon and authenticated so client can call it
-GRANT EXECUTE ON FUNCTION public.check_email_exists(TEXT) TO anon;
-GRANT EXECUTE ON FUNCTION public.check_email_exists(TEXT) TO authenticated;
 
 -- ============================================================================
 -- PART 3: Fix Profile Creation Trigger (fires on INSERT and UPDATE)
@@ -105,7 +132,7 @@ BEGIN
           COALESCE(NEW.raw_user_meta_data->>'mobile', ''),
           COALESCE(NEW.raw_user_meta_data->>'address', ''),
           NULLIF(NEW.raw_user_meta_data->>'birth_date', '')::DATE,
-          COALESCE(NEW.raw_user_meta_data->>'role', 'resident'),
+          'resident',
           'active',
           NOW(),
           NOW()
@@ -268,14 +295,6 @@ TO authenticated
 USING (public.is_admin());
 
 -- ============================================================================
--- PART 6: Fix Test Account Roles
--- ============================================================================
-
-UPDATE public.profiles SET role = 'admin', updated_at = NOW() WHERE email = 'admin@test.com';
-UPDATE public.profiles SET role = 'captain', updated_at = NOW() WHERE email = 'captain@test.com';
-UPDATE public.profiles SET role = 'encoder', updated_at = NOW() WHERE email = 'encoder@test.com';
-
--- ============================================================================
 -- VERIFICATION
 -- ============================================================================
 
@@ -288,10 +307,6 @@ WHERE tablename = 'profiles';
 SELECT schemaname, tablename, policyname, permissive, roles, cmd
 FROM pg_policies
 WHERE tablename = 'document_types';
-
--- Verify test account roles
-SELECT email, role FROM public.profiles 
-WHERE email IN ('admin@test.com', 'captain@test.com', 'encoder@test.com');
 
 -- List triggers on auth.users
 SELECT trigger_name, event_manipulation, action_timing
@@ -361,6 +376,41 @@ TO authenticated
 USING (public.is_staff())
 WITH CHECK (public.is_staff());
 
+CREATE OR REPLACE FUNCTION public.protect_request_updates()
+RETURNS TRIGGER AS $$
+DECLARE
+  caller_is_staff BOOLEAN;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    SELECT EXISTS (
+      SELECT 1 FROM public.profiles
+      WHERE id = auth.uid() AND role IN ('admin', 'captain', 'encoder')
+    ) INTO caller_is_staff;
+
+    IF NOT caller_is_staff AND OLD.user_id = auth.uid() THEN
+      IF (to_jsonb(OLD) - ARRAY['id_image_url', 'id_image_back_url', 'updated_at', 'status'])
+        IS DISTINCT FROM
+        (to_jsonb(NEW) - ARRAY['id_image_url', 'id_image_back_url', 'updated_at', 'status']) THEN
+        RAISE EXCEPTION 'Residents may only update their ID images or cancel their request';
+      END IF;
+
+      IF NEW.status IS DISTINCT FROM OLD.status AND
+        NOT (OLD.status IN ('pending', 'processing') AND NEW.status = 'cancelled') THEN
+        RAISE EXCEPTION 'Residents may only cancel pending or processing requests';
+      END IF;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = public, pg_temp;
+
+DROP TRIGGER IF EXISTS protect_request_updates ON public.requests;
+CREATE TRIGGER protect_request_updates
+BEFORE UPDATE ON public.requests
+FOR EACH ROW
+EXECUTE FUNCTION public.protect_request_updates();
+
 -- ============================================================================
 -- PART 9: Fix Status History RLS Policies
 -- ============================================================================
@@ -398,7 +448,10 @@ DROP POLICY IF EXISTS "status_history_insert_own" ON public.status_history;
 CREATE POLICY "status_history_insert_own"
 ON public.status_history FOR INSERT
 TO authenticated
-WITH CHECK (request_id IN (SELECT id FROM public.requests WHERE user_id = auth.uid()));
+WITH CHECK (
+  changed_by = auth.uid() AND new_status = 'cancelled' AND
+  request_id IN (SELECT id FROM public.requests WHERE user_id = auth.uid())
+);
 
 -- ============================================================================
 -- PART 10: Fix Payments RLS Policies
@@ -408,6 +461,7 @@ DROP POLICY IF EXISTS "payments_select_own" ON public.payments;
 DROP POLICY IF EXISTS "payments_select_staff" ON public.payments;
 DROP POLICY IF EXISTS "payments_insert_staff" ON public.payments;
 DROP POLICY IF EXISTS "payments_update_staff" ON public.payments;
+DROP POLICY IF EXISTS "payments_insert_own" ON public.payments;
 
 -- Enable RLS
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
@@ -424,18 +478,14 @@ ON public.payments FOR SELECT
 TO authenticated
 USING (public.is_staff());
 
--- Staff can insert payments
-CREATE POLICY "payments_insert_staff"
-ON public.payments FOR INSERT
-TO authenticated
-WITH CHECK (public.is_staff());
-
--- Staff can update payments
-CREATE POLICY "payments_update_staff"
-ON public.payments FOR UPDATE
-TO authenticated
-USING (public.is_staff())
-WITH CHECK (public.is_staff());
+DO $$
+BEGIN
+  IF to_regprocedure('public.update_payment_status(uuid,character varying,text)') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON FUNCTION public.update_payment_status(uuid, character varying, text) FROM PUBLIC, anon, authenticated';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION public.update_payment_status(uuid, character varying, text) TO service_role';
+  END IF;
+END;
+$$;
 
 -- ============================================================================
 -- PART 11: Verify the new functions and policies
