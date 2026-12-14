@@ -48,6 +48,17 @@ npx supabase db push
 The seed data creates six common document types and the default settings.
 Edit fees, requirements, and processing days in the app's **Settings** page.
 
+### Verify the schema
+
+With `.env.local` in place, run:
+
+```sh
+npm run verify:schema
+```
+
+It inspects the project's PostgREST description and reports any missing table
+or column the app relies on. It only needs the anon key and does not read rows.
+
 ## 4. Configure Auth
 
 In **Authentication → URL Configuration**:
