@@ -2,6 +2,7 @@
 
 ## Setup and deployment
 
+- [Fresh Supabase project setup](FRESH_PROJECT_SETUP.md)
 - [Supabase authentication setup](SUPABASE_AUTH_SETUP.md)
 - [Edge Functions setup](EDGE_FUNCTIONS_SETUP.md)
 - [Edge Functions deployment steps](DEPLOY_INSTRUCTIONS.md)
