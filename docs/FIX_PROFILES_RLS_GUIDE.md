@@ -23,7 +23,7 @@ If you want proper security with RLS enabled:
 **Steps:**
 1. Go to **Supabase Dashboard** → **SQL Editor**
 2. Create a **New Query**
-3. Copy and paste the entire content from [`FIX_PROFILES_RLS.sql`](../supabase/sql/FIX_PROFILES_RLS.sql)
+3. Copy and paste the entire content from [`FIX_PROFILES_RLS.sql`](../supabase/legacy/FIX_PROFILES_RLS.sql)
 4. Click **Run**
 5. Test registration again
 

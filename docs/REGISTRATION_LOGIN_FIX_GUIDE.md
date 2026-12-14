@@ -19,7 +19,7 @@ The most reliable solution is to create a **database trigger** that automaticall
 
 1. Go to **Supabase Dashboard** → **SQL Editor**
 2. Click **+ New Query**
-3. Copy the entire content from [`CREATE_PROFILE_TRIGGER.sql`](../supabase/sql/CREATE_PROFILE_TRIGGER.sql)
+3. Copy the entire content from [`CREATE_PROFILE_TRIGGER.sql`](../supabase/legacy/CREATE_PROFILE_TRIGGER.sql)
 4. Click **Run**
 
 This creates an automatic trigger that will:
@@ -113,7 +113,7 @@ SELECT tablename, rowsecurity FROM pg_tables WHERE tablename = 'profiles';
 -- Should show: rowsecurity = true
 ```
 
-If it shows `false`, enable RLS and apply the policies in [`FIX_PROFILES_RLS.sql`](../supabase/sql/FIX_PROFILES_RLS.sql).
+If it shows `false`, enable RLS and apply the policies in [`FIX_PROFILES_RLS.sql`](../supabase/legacy/FIX_PROFILES_RLS.sql).
 
 ### Option 3: Check profiles table structure
 ```sql

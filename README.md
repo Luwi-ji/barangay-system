@@ -17,9 +17,12 @@ A React application for resident document requests and staff administration, bac
    VITE_SUPABASE_URL=https://your-project.supabase.co
    VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
    VITE_SITE_URL=http://localhost:5173
+   VITE_PAYMENTS_ENABLED=false
    ```
 
    `VITE_SITE_URL` is optional; when omitted, the app uses the current browser origin.
+   Online payments are currently disabled: the UI still shows fees, but no Stripe
+   request is made while `VITE_PAYMENTS_ENABLED=false`.
 4. Start the development server:
 
    ```sh
@@ -53,9 +56,16 @@ supabase/
 ## Database and backend
 
 - Read the [documentation index](docs/README.md) before configuring or deploying the app.
-- SQL files in [`supabase/sql/`](supabase/sql/) are manual setup, schema, and repair scripts—not an ordered migration history. Review each script and apply only the one appropriate to your database. Do not run every file as a batch.
+- Apply [`supabase/migrations/`](supabase/migrations/) in order to a fresh Supabase
+  project. `20261214000000_init.sql` creates the tables, RLS policies, triggers,
+  storage buckets, and seed data the app expects.
+- Files in [`supabase/legacy/`](supabase/legacy/) are old one-off scripts kept for
+  reference. Do not run them against a new database.
 - Put new incremental database migrations in `supabase/migrations/` using timestamped filenames.
-- Payment checkout and verification run in [`supabase/functions/`](supabase/functions/). Configure `STRIPE_SECRET_KEY` and `APP_URL` as Supabase function secrets; deploy the functions using the [Edge Functions guide](docs/EDGE_FUNCTIONS_SETUP.md).
+- Payment checkout and verification run in [`supabase/functions/`](supabase/functions/). Online
+  payments are disabled for now; when re-enabling them, configure `STRIPE_SECRET_KEY` and
+  `APP_URL` as Supabase function secrets and set `VITE_PAYMENTS_ENABLED=true`. Deploy the
+  functions using the [Edge Functions guide](docs/EDGE_FUNCTIONS_SETUP.md).
 
 ## Common commands
 

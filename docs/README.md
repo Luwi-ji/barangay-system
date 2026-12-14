@@ -20,4 +20,5 @@
 - [Signed documents](FIX_SIGNED_DOCUMENTS.md)
 - [Storage bucket setup](STORAGE_BUCKET_GUIDE.md)
 
-Manual SQL scripts are in [`../supabase/sql/`](../supabase/sql/). Read the root [README](../README.md) before applying them; they are not an ordered migration history.
+Manual SQL scripts live in [`../supabase/legacy/`](../supabase/legacy/) for historical
+reference only. The canonical schema is [`../supabase/migrations/`](../supabase/migrations/).
