@@ -1,26 +1,11 @@
-import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { supabase } from '../../lib/supabase'
 import Navbar from '../shared/Navbar'
-import LoadingSpinner from '../shared/LoadingSpinner'
 import { ArrowLeft, Mail, Phone, MapPin, Calendar, User, Shield } from 'lucide-react'
 import { formatDate } from '../../utils/helpers'
 
 export default function UserProfile({ user, profile }) {
   const navigate = useNavigate()
-  const [profileData, setProfileData] = useState(null)
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    if (profile) {
-      setProfileData(profile)
-      setLoading(false)
-    }
-  }, [profile])
-
-  if (loading) {
-    return <LoadingSpinner />
-  }
+  const profileData = profile
 
   const getRoleBadgeColor = (role) => {
     switch (role?.toLowerCase()) {

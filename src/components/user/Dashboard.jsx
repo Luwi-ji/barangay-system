@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import Navbar from '../shared/Navbar'
@@ -17,11 +17,7 @@ export default function Dashboard({ user, profile }) {
   })
   const [loading, setLoading] = useState(true)
 
-  useEffect(() => {
-    fetchRequests()
-  }, [user])
-
-  const fetchRequests = async () => {
+  const fetchRequests = useCallback(async () => {
     try {
       // Fetch user's requests
       const { data, error } = await supabase
@@ -58,7 +54,11 @@ export default function Dashboard({ user, profile }) {
     } finally {
       setLoading(false)
     }
-  }
+  }, [user])
+
+  useEffect(() => {
+    fetchRequests()
+  }, [fetchRequests])
 
   if (loading) {
     return <LoadingSpinner />

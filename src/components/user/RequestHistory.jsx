@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import Navbar from '../shared/Navbar'
@@ -17,16 +17,12 @@ export default function RequestHistory({ user, profile }) {
   const [uploadedFile, setUploadedFile] = useState(null)
   const [uploading, setUploading] = useState(false)
   const [residentDocuments, setResidentDocuments] = useState([])
-  const [editingDocId, setEditingDocId] = useState(null)
   const [cancellingId, setCancellingId] = useState(null)
   const [editingIdSide, setEditingIdSide] = useState(null) // 'front' or 'back'
   const [idFileToUpload, setIdFileToUpload] = useState(null)
+  const paymentsEnabled = import.meta.env.VITE_PAYMENTS_ENABLED === 'true'
 
-  useEffect(() => {
-    fetchRequests()
-  }, [user])
-
-  const fetchRequests = async () => {
+  const fetchRequests = useCallback(async () => {
     try {
       const { data, error } = await supabase
         .from('requests')
@@ -55,7 +51,11 @@ export default function RequestHistory({ user, profile }) {
     } finally {
       setLoading(false)
     }
-  }
+  }, [user])
+
+  useEffect(() => {
+    fetchRequests()
+  }, [fetchRequests])
 
   const fetchStatusHistory = async (requestId) => {
     try {
@@ -107,19 +107,12 @@ export default function RequestHistory({ user, profile }) {
     await fetchStatusHistory(request.id)
     await fetchResidentDocuments(request.id)
     setUploadedFile(null)
-    setEditingDocId(null)
     setShowModal(true)
   }
 
   const downloadDocument = async (bucket, filePath, filename = 'document') => {
     if (!filePath) return
     await downloadFileWithAuth(bucket, filePath, filename)
-  }
-
-  const viewIDImage = (url, filePath) => {
-    if (!url) return
-    console.log('Viewing document:', url)
-    viewImageWithAuth(url, 'id-uploads', filePath)
   }
 
   const handleFileUpload = (e) => {
@@ -212,10 +205,6 @@ export default function RequestHistory({ user, profile }) {
       console.error('Error deleting document:', error)
       alert('Failed to delete document: ' + error.message)
     }
-  }
-
-  const handleReplaceDocument = (docId) => {
-    setEditingDocId(docId)
   }
 
   const handleIdImageUpload = (e) => {
@@ -481,6 +470,12 @@ export default function RequestHistory({ user, profile }) {
                     </span>
                   </div>
                   <div className="flex justify-between">
+                    <span className="text-sm text-gray-600">Payment:</span>
+                    <span className="text-sm font-medium text-gray-900">
+                      {paymentsEnabled ? 'Pay online' : 'Pay at the barangay hall'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-sm text-gray-600">Status:</span>
                     <StatusBadge status={selectedRequest.status} />
                   </div>
@@ -515,7 +510,7 @@ export default function RequestHistory({ user, profile }) {
               <div>
                 <h4 className="font-medium text-gray-900 mb-3">Status History</h4>
                 <div className="space-y-3">
-                  {statusHistory.map((history, index) => (
+                  {statusHistory.map((history) => (
                     <div key={history.id} className="flex items-start space-x-3">
                       <div className="flex-shrink-0">
                         <div className="w-8 h-8 bg-primary-100 rounded-full flex items-center justify-center">

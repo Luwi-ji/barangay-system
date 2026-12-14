@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import Navbar from '../shared/Navbar'
@@ -38,7 +38,7 @@ export default function RequestManagement({ user, profile }) {
 
   useEffect(() => {
     filterRequests()
-  }, [requests, searchTerm, statusFilter])
+  }, [filterRequests])
 
     const fetchRequests = async () => {
     try {
@@ -100,7 +100,7 @@ export default function RequestManagement({ user, profile }) {
     }
   }
 
-  const filterRequests = () => {
+  const filterRequests = useCallback(() => {
     let filtered = [...requests]
 
     // Status filter
@@ -127,7 +127,7 @@ export default function RequestManagement({ user, profile }) {
     }
 
     setFilteredRequests(filtered)
-  }
+  }, [requests, searchTerm, statusFilter])
 
   const fetchResidentDocuments = async (requestId) => {
     try {
@@ -300,12 +300,6 @@ export default function RequestManagement({ user, profile }) {
     } finally {
       setProcessing(false)
     }
-  }
-
-  const viewIDImage = (url, filePath, bucket = 'id-uploads') => {
-    if (!url) return
-    console.log('Viewing document:', url)
-    viewImageWithAuth(url, bucket, filePath)
   }
 
   const downloadDocument = async (bucket, filePath, filename = 'document') => {

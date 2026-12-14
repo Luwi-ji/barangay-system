@@ -6,7 +6,7 @@ import { supabase } from '../lib/supabase'
 export const signInWithGoogle = async () => {
   try {
     const REDIRECT_BASE = import.meta.env.VITE_SITE_URL || window.location.origin
-    const { data, error } = await supabase.auth.signInWithOAuth({
+    const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
         redirectTo: `${REDIRECT_BASE}/auth/callback`
@@ -68,7 +68,7 @@ export const handleOAuthCallback = async () => {
 
     if (!isConfirmed) {
       // Sign out the session to prevent access until confirmation
-      try { await supabase.auth.signOut() } catch (e) { /* ignore */ }
+      try { await supabase.auth.signOut() } catch { /* ignore */ }
       return {
         success: false,
         error: 'Please confirm your email before continuing.'
@@ -91,7 +91,7 @@ export const handleOAuthCallback = async () => {
 
       // If a profile exists with this email but belongs to a different auth user
       if (profileByEmail && profileByEmail.id !== user.id) {
-        try { await supabase.auth.signOut() } catch (e) { /* ignore */ }
+        try { await supabase.auth.signOut() } catch { /* ignore */ }
         return {
           success: false,
           error: 'This email is already registered with another account. Please sign in using your original method or reset your password.'
@@ -240,7 +240,7 @@ export const signIn = async (email, password) => {
     const isConfirmed = !!(data.user?.email_confirmed_at || data.user?.confirmed_at)
     if (!isConfirmed) {
       // Sign the user out to clear any session
-      try { await supabase.auth.signOut() } catch (e) { /* ignore */ }
+      try { await supabase.auth.signOut() } catch { /* ignore */ }
       return {
         success: false,
         error: 'Please confirm your email before signing in.'
@@ -278,7 +278,7 @@ export const signIn = async (email, password) => {
 export const resendConfirmationEmail = async (email) => {
   try {
     const REDIRECT_BASE = import.meta.env.VITE_SITE_URL || window.location.origin
-    const { data, error } = await supabase.auth.resend({
+    const { error } = await supabase.auth.resend({
       type: 'signup',
       email: email,
       options: {
@@ -307,7 +307,7 @@ export const resendConfirmationEmail = async (email) => {
 export const sendPasswordResetEmail = async (email) => {
   try {
     const REDIRECT_BASE = import.meta.env.VITE_SITE_URL || window.location.origin
-    const { data, error } = await supabase.auth.resetPasswordForEmail(email, {
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: `${REDIRECT_BASE}/reset-password`
     })
 
@@ -331,7 +331,7 @@ export const sendPasswordResetEmail = async (email) => {
  */
 export const resetPassword = async (newPassword) => {
   try {
-    const { data, error } = await supabase.auth.updateUser({
+    const { error } = await supabase.auth.updateUser({
       password: newPassword
     })
 

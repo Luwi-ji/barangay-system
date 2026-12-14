@@ -53,7 +53,7 @@ function App() {
         if (rawHash.includes('access_token') || rawHash.includes('error')) {
           try { 
             window.history.replaceState({}, document.title, window.location.pathname) 
-          } catch (e) { /* ignore */ }
+          } catch { /* ignore */ }
         }
       } catch (e) {
         console.error('Error initializing auth:', e)

@@ -7,11 +7,16 @@ import { CheckCircle, AlertCircle } from 'lucide-react'
 export default function CheckoutPage() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const [paymentStatus, setPaymentStatus] = useState('processing')
+  const paymentsEnabled = import.meta.env.VITE_PAYMENTS_ENABLED === 'true'
+  const [paymentStatus, setPaymentStatus] = useState(paymentsEnabled ? 'processing' : 'disabled')
   const [error, setError] = useState('')
   const [requestId, setRequestId] = useState('')
 
   useEffect(() => {
+    if (!paymentsEnabled) {
+      return
+    }
+
     const verifyPayment = async () => {
       try {
         const checkoutSessionId = searchParams.get('session_id')
@@ -74,11 +79,32 @@ export default function CheckoutPage() {
     }
 
     verifyPayment()
-  }, [searchParams, navigate])
+  }, [searchParams, navigate, paymentsEnabled])
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-blue-50 to-white flex items-center justify-center p-4">
       <div className="max-w-md w-full">
+        {paymentStatus === 'disabled' && (
+          <div className="bg-white rounded-lg shadow-lg p-8 text-center">
+            <div className="flex justify-center mb-4">
+              <div className="bg-amber-100 rounded-full p-4">
+                <AlertCircle className="w-12 h-12 text-amber-600" />
+              </div>
+            </div>
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">Online Payment Not Enabled</h2>
+            <p className="text-gray-600 mb-6">
+              This barangay currently collects fees in person. Please pay at the barangay hall
+              and present your tracking number.
+            </p>
+            <button
+              onClick={() => navigate('/dashboard')}
+              className="w-full px-4 py-3 bg-dark-800 text-white rounded-lg hover:bg-accent-600 font-medium transition-colors"
+            >
+              Back to Dashboard
+            </button>
+          </div>
+        )}
+
         {paymentStatus === 'processing' && (
           <div className="text-center">
             <LoadingSpinner />

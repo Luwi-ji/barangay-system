@@ -265,7 +265,7 @@ export default function NewRequest({ user, profile }) {
       }
 
       // Request submitted successfully - redirect to dashboard
-      alert('Request submitted successfully!')
+      alert('Request submitted successfully! Please pay the fee at the barangay hall if applicable.')
       navigate('/dashboard')
       
       setSubmitting(false)

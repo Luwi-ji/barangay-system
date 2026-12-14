@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 export const checkStorageAccess = async (bucket, fileName) => {
   try {
     // Try to get the file
-    const { data, error } = await supabase.storage
+    const { error } = await supabase.storage
       .from(bucket)
       .download(fileName)
     
