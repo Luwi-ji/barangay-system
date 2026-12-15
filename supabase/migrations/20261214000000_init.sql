@@ -54,7 +54,7 @@ CREATE INDEX IF NOT EXISTS idx_profiles_status ON public.profiles(status);
 CREATE INDEX IF NOT EXISTS idx_profiles_created_at ON public.profiles(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.document_types (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name VARCHAR(255) NOT NULL UNIQUE,
   description TEXT,
   price DECIMAL(10, 2) NOT NULL DEFAULT 0 CHECK (price >= 0),
@@ -73,7 +73,7 @@ CREATE INDEX IF NOT EXISTS idx_document_types_is_active ON public.document_types
 CREATE INDEX IF NOT EXISTS idx_document_types_category ON public.document_types(category);
 
 CREATE TABLE IF NOT EXISTS public.requests (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   document_type_id UUID NOT NULL REFERENCES public.document_types(id) ON DELETE RESTRICT,
   tracking_number VARCHAR(100) UNIQUE,
@@ -119,7 +119,7 @@ CREATE INDEX IF NOT EXISTS idx_requests_tracking_number ON public.requests(track
 CREATE SEQUENCE IF NOT EXISTS public.tracking_number_seq START WITH 1 INCREMENT BY 1;
 
 CREATE TABLE IF NOT EXISTS public.status_history (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   request_id UUID NOT NULL REFERENCES public.requests(id) ON DELETE CASCADE,
   old_status VARCHAR(50),
   new_status VARCHAR(50) NOT NULL,
@@ -135,7 +135,7 @@ CREATE INDEX IF NOT EXISTS idx_status_history_changed_by ON public.status_histor
 CREATE INDEX IF NOT EXISTS idx_status_history_created_at ON public.status_history(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.payments (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   request_id UUID NOT NULL REFERENCES public.requests(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   stripe_payment_intent_id VARCHAR(255) UNIQUE,
@@ -164,7 +164,7 @@ CREATE INDEX IF NOT EXISTS idx_payments_created_at ON public.payments(created_at
 CREATE INDEX IF NOT EXISTS idx_payments_stripe_payment_intent_id ON public.payments(stripe_payment_intent_id);
 
 CREATE TABLE IF NOT EXISTS public.resident_documents (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   request_id UUID NOT NULL REFERENCES public.requests(id) ON DELETE CASCADE,
   file_name VARCHAR(255) NOT NULL,
   file_size INTEGER,
@@ -186,7 +186,7 @@ CREATE INDEX IF NOT EXISTS idx_resident_documents_uploaded_by ON public.resident
 CREATE INDEX IF NOT EXISTS idx_resident_documents_created_at ON public.resident_documents(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS public.notifications (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   request_id UUID REFERENCES public.requests(id) ON DELETE SET NULL,
   type VARCHAR(50) NOT NULL
@@ -206,7 +206,7 @@ CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON public.notifications(
 CREATE INDEX IF NOT EXISTS idx_notifications_request_id ON public.notifications(request_id);
 
 CREATE TABLE IF NOT EXISTS public.audit_logs (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
   action VARCHAR(100) NOT NULL,
   table_name VARCHAR(50),
@@ -224,7 +224,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON public.audit_logs(create
 CREATE INDEX IF NOT EXISTS idx_audit_logs_record_id ON public.audit_logs(record_id);
 
 CREATE TABLE IF NOT EXISTS public.settings (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   key VARCHAR(255) UNIQUE NOT NULL,
   value JSONB,
   description TEXT,

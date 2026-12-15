@@ -78,42 +78,69 @@ if (!url || !anonKey) {
   process.exit(1)
 }
 
-const response = await fetch(`${url.replace(/\/$/, '')}/rest/v1/`, {
-  headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
-})
+const base = url.replace(/\/$/, '')
+const headers = { apikey: anonKey, Authorization: `Bearer ${anonKey}` }
 
-if (!response.ok) {
-  console.error(`Could not read the PostgREST schema (HTTP ${response.status}).`)
-  console.error('Check that the URL and anon key are correct and the project is not paused.')
-  process.exit(1)
+// Cloudflare occasionally drops the first connection from some networks.
+async function probe(path) {
+  let lastError
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      return await fetch(`${base}${path}`, {
+        headers,
+        signal: AbortSignal.timeout(20000),
+      })
+    } catch (error) {
+      lastError = error
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
+  }
+  throw lastError
 }
 
-const spec = await response.json()
-const definitions = spec.definitions || {}
-
+// Newer Supabase projects disable the PostgREST OpenAPI root, so probe each
+// table instead. Asking for specific columns with limit=0 validates the
+// table and its columns without reading any rows:
+//   200 -> table and columns exist
+//   400 -> table exists, at least one column does not
+//   404 -> table (or relationship) missing
 let problems = 0
-const presentTables = Object.keys(definitions)
 
 for (const [table, expectedColumns] of Object.entries(EXPECTED)) {
-  const definition = definitions[table]
-  if (!definition) {
+  const query = `select=${expectedColumns.join(',')}&limit=0`
+  const response = await probe(`/rest/v1/${table}?${query}`)
+
+  if (response.ok) {
+    console.log(`✓ ${table}`)
+    continue
+  }
+
+  if (response.status === 404) {
     console.log(`✗ table missing: ${table}`)
     problems += 1
     continue
   }
 
-  const columns = new Set(Object.keys(definition.properties || {}))
-  const missing = expectedColumns.filter((column) => !columns.has(column))
-  if (missing.length > 0) {
-    console.log(`✗ ${table}: missing column(s) ${missing.join(', ')}`)
-    problems += 1
-  } else {
-    console.log(`✓ ${table}`)
+  let detail = ''
+  try {
+    const body = await response.json()
+    detail = body.message || body.hint || ''
+  } catch {
+    // Non-JSON error body.
   }
+
+  if (response.status === 401 || response.status === 403) {
+    console.error(`\n${table}: HTTP ${response.status}. The anon key was rejected.`)
+    console.error('Check VITE_SUPABASE_ANON_KEY and that the project is not paused.')
+    process.exit(1)
+  }
+
+  console.log(`✗ ${table}: ${detail || `HTTP ${response.status}`}`)
+  problems += 1
 }
 
 console.log('')
-console.log(`${presentTables.length} table(s)/view(s) exposed; ${problems} problem(s).`)
+console.log(`${Object.keys(EXPECTED).length} table(s) checked; ${problems} problem(s).`)
 
 if (problems > 0) {
   console.error('\nApply supabase/migrations/20261214000000_init.sql, then run this again.')

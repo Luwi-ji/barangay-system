@@ -56,8 +56,31 @@ With `.env.local` in place, run:
 npm run verify:schema
 ```
 
-It inspects the project's PostgREST description and reports any missing table
-or column the app relies on. It only needs the anon key and does not read rows.
+It checks, through the anon key, that every table and column the app needs
+exists. It reads no rows.
+
+### Smoke-test the flows
+
+Create the demo accounts first (one admin, one resident — see step 5 for the
+role update), then:
+
+```sh
+$env:SUPABASE_SERVICE_ROLE_KEY = '<service_role key>'   # optional, for cleanup
+npm run test:smoke
+```
+
+It signs both accounts in and exercises the real contracts: ID uploads,
+request creation with a generated tracking number, extra documents, the
+`processing → ready_for_pickup → completed` staff progression, signed-document
+delivery back to the resident, resident cancellation, and the guardrails that
+block a resident from setting arbitrary statuses or promoting themselves.
+
+The demo accounts it expects:
+
+| Email | Password | Role |
+|---|---|---|
+| `admin@barangay.local` | `BarangayAdmin2026!` | admin |
+| `resident@barangay.local` | `BarangayResident2026!` | resident |
 
 ## 4. Configure Auth
 
